@@ -1,1 +1,12 @@
-# resumen_recepcion
+# Resumen de recepción
+Worker de Cloudflare con una página estática y cuatro consultas de lectura a PostgreSQL. GitHub aloja el código. El Worker devuelve las listas de selección o un resumen agregado.
+
+1. En pgAdmin, conectarse a LOGISTICA y ejecutar preparar.sql una vez con un usuario habilitado para crear la función y la vista. Se aceptan fechas ISO o día/mes/año, con año de cuatro cifras. Se usa fecharto. Ajustar los criterios en la página si muestras se cuenta por celdas informadas o si el promedio debe usar densidad_promedio.
+2. Para la conexión de Hyperdrive usar un usuario de lectura con CONNECT sobre la base, USAGE sobre public, SELECT sobre public.vw_recepcion_web y EXECUTE sobre public.recepcion_web_numero(text). No guardar contraseñas en GitHub.
+3. Si LOGISTICA está en la red local, crear un Cloudflare Tunnel desde un equipo con acceso al servidor. Crear un TCP VPC Service apuntando a ese servidor y al puerto real de PostgreSQL. Usar ese servicio al crear Hyperdrive. El equipo del túnel y la base deben estar encendidos. Ver https://developers.cloudflare.com/hyperdrive/configuration/connect-to-private-database-vpc/ . Para PostgreSQL con endpoint público accesible, configurar Hyperdrive directamente. Para consultar siempre el estado más reciente, desactivar la caché de consultas en Hyperdrive.
+4. En wrangler.jsonc sustituir REEMPLAZAR_CON_ID_DE_HYPERDRIVE por el ID de la configuración. Mantener el binding HYPERDRIVE.
+5. Subir los archivos descomprimidos a la raíz de un repositorio de GitHub. En Workers & Pages crear un Worker e importar ese repositorio. Usar como nombre resumen-recepcion, directorio raíz del proyecto, sin comando de compilación y con comando de despliegue npx wrangler deploy. El proceso instala las dependencias de package.json.
+6. Para una audiencia interna, configurar Cloudflare Access para el hostname del Worker, incluidas las rutas /api y las URLs de vista previa habilitadas. La aplicación por sí sola permite consultas a cualquier visitante con acceso al Worker.
+7. En el dashboard lateral agregar una tarjeta «Resumen de recepción» con la URL real que muestra el despliegue. El Worker también se puede abrir por separado. Si se usa iframe, comprobar que la política de marcos y la autenticación de ambos sitios permiten ese uso.
+
+Una fila de entrada o entrada a granel representa un viaje. Peso y MCS promedio dividen los totales por todas las filas del filtro. Las sumas y el promedio de densidad omiten valores vacíos. Un mes operativo comienza el 26 del mes anterior. El resumen anual se calcula sobre las filas del año seleccionado.
