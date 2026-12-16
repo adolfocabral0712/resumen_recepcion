@@ -1,0 +1,9 @@
+<!doctype html><html lang="es-UY"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Resumen de recepción</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f3f1;color:#1f1f1f;font:16px system-ui}main{max-width:1450px;margin:auto;padding:clamp(16px,4vw,56px)}h1{font-size:clamp(26px,4vw,44px);margin:0 0 24px}form{display:flex;flex-wrap:wrap;align-items:end;gap:14px;margin-bottom:22px}label{display:grid;gap:5px;font-weight:600}select,button{font:inherit;padding:9px;border:1px solid #aaa;border-radius:6px;background:white;max-width:100%}details{margin:16px 0}details label{margin:10px 0;max-width:24em}canvas{width:100%;height:auto;display:block}button{margin-top:16px;background:#983c0b;color:white;border:0;cursor:pointer}button:disabled{opacity:.45}[hidden]{display:none!important}
+</style><main><h1>Resumen de recepción</h1><form id="f">
+<label>Origen<select id="origen"></select></label><label>Producto<select id="producto"></select></label>
+<label>Período<select id="periodo"><option value="calendario">Calendario</option><option value="operativo">Operativo FRIMOSA</option></select></label>
+<label>Año<select id="anio"></select></label><label>Mes<select id="mes"></select></label></form>
+<details><summary>Criterios de cálculo</summary><label>Muestras<select id="muestras"><option value="sumar">Sumar muestras</option><option value="contar">Contar registros con muestras informado</option></select></label><label>Promediar columna<select id="densidad"><option>densidad</option><option>densidad_promedio</option></select></label></details>
+<p id="estado" role="status"></p><canvas id="cuadro" width="1500" height="520" hidden></canvas><button id="descarga" disabled>Descargar cuadro en PNG</button></main><script type="module" src="/app.js"></script></html>
