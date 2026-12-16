@@ -8,21 +8,38 @@ function casillas(id, valores, seleccion){
   el(id).replaceChildren(...valores.map(v=>{
     const label=document.createElement('label'), input=document.createElement('input');
     input.type='checkbox';input.value=v;input.checked=seleccion.includes(v);
-    label.append(input,id==='mes'?meses[v]:String(v));
+    label.append(input,id==='mes'?(v===0?'Todos los meses':meses[v]):String(v));
     return label;
   }));
 }
-casillas('mes',meses.slice(1).map((_,i)=>i+1),[]);
+
 const nf=[0,1,2,3].map(d=>new Intl.NumberFormat('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d}));
 const campos=['deposito','origen','producto','periodo','anio','mes','muestras','densidad','detalle'];
 let activa, informe;
-function opciones(id,lista){
-  const s=el(id), anterior=s.value;
-  s.replaceChildren(...lista.map(v=>new Option(v,v)));
-  if(lista.some(v=>String(v)===anterior))s.value=anterior;
+const pasos=['deposito','anio','mes','producto','origen','periodo'];
+const nombresPeriodo={operativo:'Operativo FRIMOSA',upm:'Cierre UPM',calendario:'Calendario'};
+const multiple=id=>id==='anio'||id==='mes';
+function habilitar(id,activo){
+  if(multiple(id)){
+    const panel=el(id).closest('details');
+    panel.inert=!activo;
+    if(!activo)panel.open=false;
+  }else el(id).disabled=!activo;
+}
+function limpiar(id){
+  habilitar(id,false);
+  if(multiple(id)){
+    el(id).replaceChildren();
+    el(id+'-texto').textContent='Seleccionar';
+  }else{
+    const inicial=new Option('Seleccionar…','');
+    inicial.disabled=true;
+    el(id).replaceChildren(inicial);
+    el(id).selectedIndex=0;
+  }
 }
 function presentar(filas){
-  const seleccionMes=elegidos('mes'), seleccionAnio=elegidos('anio');
+  const seleccionMes=elegidos('mes').filter(Boolean), seleccionAnio=elegidos('anio');
   const mensual=el('detalle').checked || seleccionMes.length>0;
   const upm=el('periodo').value==='upm';
   const fechaLocal=iso=>iso.split('-').reverse().join('/');
@@ -70,35 +87,39 @@ async function actualizar(cambio){
     return res.json();
   }
   try{
-    if(cambio==='inicio'){
-      opciones('deposito',await api('depositos'));
-      el('deposito').prepend(new Option('Todos los depósitos',''));
-      el('deposito').value='';
+    const indice=pasos.indexOf(cambio);
+    if(cambio==='inicio' || indice>=0){
+      el('cobertura').hidden=true;
+      pasos.slice(indice+1).forEach(limpiar);
+      if(multiple(cambio)){
+        const lista=elegidos(cambio);
+        el(cambio+'-texto').textContent=lista.map(v=>cambio==='anio'?v:v?meses[v]:'Todos los meses').join(', ') || 'Seleccionar';
+        if(!lista.length){el('estado').textContent='';return;}
+      }
+      const siguiente=pasos[indice+1];
+      if(siguiente){
+        const params=new URLSearchParams({paso:siguiente,deposito:el('deposito').value,
+          producto:el('producto').value,origen:el('origen').value});
+        elegidos('anio').forEach(v=>params.append('anios',v));
+        elegidos('mes').filter(Boolean).forEach(v=>params.append('meses',v));
+        const res=await fetch(siguiente==='deposito'?'/api/depositos':'/api/filtros?'+params,{signal:control.signal});
+        if(!res.ok)throw Error('Error al cargar el filtro ('+res.status+').');
+        const valores=await res.json();
+        if(control.signal.aborted)return;
+        if(!valores.length){el('estado').textContent='Sin opciones para esta selección.';return;}
+        if(multiple(siguiente))casillas(siguiente,siguiente==='mes'?[0,...valores]:valores,[]);
+        else{
+          if(siguiente==='deposito'||siguiente==='producto')el(siguiente).add(new Option(siguiente==='deposito'?'Todos los depósitos':'Todos los productos',''));
+          for(const v of valores)el(siguiente).add(new Option(siguiente==='periodo'?nombresPeriodo[v]:v,v));
+        }
+        habilitar(siguiente,true);
+        el('estado').textContent='';
+        return;
+      }
     }
-    if(['inicio','deposito'].includes(cambio))opciones('origen',await api('origenes'));
-    if(['inicio','deposito','origen'].includes(cambio)){
-      const productos=await api('productos');
-      const selectorProducto=el('producto'), previo=selectorProducto.value;
-      selectorProducto.replaceChildren(new Option('Todos los productos',''),...productos.map(v=>new Option(v,v)));
-      selectorProducto.value=productos.includes(previo)?previo:'';
-    }
-    const esUPM=/upm/i.test(el('origen').value);
-    const selector=el('periodo'), opcion=selector.querySelector('[value="upm"]');
-    const cambioDeGrupo=opcion.disabled===esUPM;
-    opcion.disabled=!esUPM;opcion.hidden=!esUPM;
-    if(cambio==='inicio' || (['deposito','origen'].includes(cambio) && cambioDeGrupo)){
-      selector.value=esUPM?'upm':'operativo';
-    }
-    el('cobertura').hidden=selector.value!=='upm';
-    if(['inicio','deposito','origen','producto','periodo'].includes(cambio)){
-      const disponibles=await api('anios');
-      const previos=elegidos('anio').filter(v=>disponibles.includes(v));
-      casillas('anio',disponibles,previos.length?previos:disponibles.slice(0,1));
-    }
-    const anios=elegidos('anio'), seleccionMes=elegidos('mes');
-    el('anio-texto').textContent=anios.join(', ') || 'Elegir año';
-    el('mes-texto').textContent=seleccionMes.length?seleccionMes.map(v=>meses[v]).join(', '):'Todos los meses';
-    if(!anios.length){el('estado').textContent='Seleccioná al menos un año con viajes.';return;}
+    if(!el('periodo').value){el('estado').textContent='';return;}
+    el('cobertura').hidden=el('periodo').value!=='upm';
+    const anios=elegidos('anio'), seleccionMes=elegidos('mes').filter(Boolean);
     const detalle=seleccionMes.length || el('detalle').checked?'mensual':'anual';
     const filas=[];
     for(const anio of anios){
@@ -137,6 +158,15 @@ function descargar(){
     a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
 }
-campos.forEach(k=>el(k).addEventListener('change',()=>actualizar(k)));
+el('mes').addEventListener('change',({target})=>{
+  if(!target.checked)return;
+  for(const input of el('mes').querySelectorAll('input')){
+    if(input!==target && (target.value==='0' || input.value==='0'))input.checked=false;
+  }
+});
+campos.forEach(k=>el(k).addEventListener('change',()=>{
+  if(!pasos.includes(k) && !el('periodo').value)return;
+  actualizar(k);
+}));
 el('png').onclick=descargar;
 actualizar('inicio');
