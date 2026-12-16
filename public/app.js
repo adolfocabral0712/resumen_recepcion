@@ -12,6 +12,8 @@ function opciones(id,lista){
 }
 function presentar(filas){
   const mensual=el('detalle').checked;
+  const upm=el('periodo').value==='upm';
+  const fechaLocal=iso=>iso.split('-').reverse().join('/');
   const cabecera=[...(mensual?['Mes']:[]),'Producto',...metricas.map(m=>m[0])];
   const datos=filas.map(r=>[...(mensual?[meses[r.mes]]:[]),r.producto,...metricas.map(([,k,d])=>r[k]==null?'—':nf[d].format(Number(r[k])))]);
   const tabla=document.querySelector('table');
@@ -35,6 +37,13 @@ function presentar(filas){
   el('nota').textContent=notas.join(' ');
   el('titulo').textContent=el('origen').value;
   el('corte').textContent=[el('mes').value==='0'?'Año completo':meses[el('mes').value],el('anio').value,el('periodo').selectedOptions[0].text].join(' · ');
+  if(upm && !mensual && filas[0].desde) {
+    el('corte').textContent+=' · '+fechaLocal(filas[0].desde)+' al '+fechaLocal(filas[0].hasta);
+  }
+  if(upm && el('anio').value==='2023' && ['0','5'].includes(el('mes').value)){
+    notas.push('Cobertura parcial de 2023, desde el 01/05. Falta el cierre de abril.');
+    el('nota').textContent=notas.join(' ');
+  }
   informe={cabecera,datos,notas};el('reporte').hidden=false;
 }
 async function actualizar(cambio){
@@ -48,6 +57,14 @@ async function actualizar(cambio){
   }
   try{
     if(cambio==='inicio')opciones('origen',await api('origenes'));
+    const esUPM=/upm/i.test(el('origen').value);
+    const selector=el('periodo'), opcion=selector.querySelector('[value="upm"]');
+    const cambioDeGrupo=opcion.disabled===esUPM;
+    opcion.disabled=!esUPM;opcion.hidden=!esUPM;
+    if(cambio==='inicio' || (cambio==='origen' && cambioDeGrupo)){
+      selector.value=esUPM?'upm':'operativo';
+    }
+    el('cobertura').hidden=selector.value!=='upm';
     if(['inicio','origen','periodo'].includes(cambio))opciones('anio',await api('anios'));
     const filas=el('anio').value?await api('informe'):[];
     if(!filas.length){el('estado').textContent='Sin viajes para esta selección.';return;}
