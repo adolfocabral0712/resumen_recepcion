@@ -25,7 +25,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const ruta = url.pathname;
-    if (!['/api/depositos','/api/origenes','/api/productos','/api/anios','/api/resumen','/api/informe'].includes(ruta)) return json({error:'Ruta desconocida'},404);
+    if (!['/api/filtros','/api/depositos','/api/origenes','/api/productos','/api/anios','/api/resumen','/api/informe'].includes(ruta)) return json({error:'Ruta desconocida'},404);
     if (request.method !== 'GET') return json({error:'Método no permitido'},405);
     const p = url.searchParams;
     const deposito = p.get('deposito') || null;
@@ -34,6 +34,33 @@ export default {
     const fecha = upm ? fechaUPM : p.get('periodo') === 'operativo'
       ? "(CASE WHEN extract(day FROM fecha)>=26 THEN date_trunc('month',fecha)+interval '1 month' ELSE fecha END)" : 'fecha';
     let sql, args = [];
+    if (ruta === '/api/filtros') {
+      const campos = {anio:'anio', mes:'mes', producto:'producto', origen:'origen', periodo:'tipo'};
+      const paso = p.get('paso');
+      if (!Object.hasOwn(campos,paso)) return json({error:'Filtro inválido'},400);
+      const valores = clave => p.getAll(clave).map(Number);
+      const anios = valores('anios'), meses = valores('meses');
+      if (anios.some(n=>!Number.isInteger(n)||n<1000||n>9999) ||
+          meses.some(n=>!Number.isInteger(n)||n<1||n>12)) return json({error:'Fecha inválida'},400);
+      // El período se elige al final. Una entrada puede pertenecer a meses distintos según el cierre.
+      sql = `WITH fechas AS (
+        SELECT DISTINCT fecha, producto, origen FROM ${vista}
+        WHERE ($1::text IS NULL OR deposito=$1) AND ($4::text IS NULL OR producto=$4)
+          AND ($5::text IS NULL OR origen=$5)
+      ), opciones AS (
+        SELECT producto, origen, tipo, extract(year FROM corte)::int AS anio,
+          extract(month FROM corte)::int AS mes
+        FROM fechas CROSS JOIN LATERAL (VALUES
+          ('calendario',fecha),
+          ('operativo',CASE WHEN extract(day FROM fecha)>=26 THEN date_trunc('month',fecha)+interval '1 month' ELSE fecha END),
+          ('upm',CASE WHEN origen ILIKE '%upm%' THEN ${fechaUPM} END)
+        ) AS periodos(tipo,corte) WHERE corte IS NOT NULL
+      ) SELECT DISTINCT ${campos[paso]} AS valor FROM opciones
+        WHERE (cardinality($2::int[])=0 OR anio=ANY($2))
+          AND (cardinality($3::int[])=0 OR mes=ANY($3)) AND ${campos[paso]} IS NOT NULL
+        ORDER BY 1 ${paso==='anio'?'DESC':'ASC'}`;
+      args = [deposito,anios,meses,producto,origen || null];
+    }
     if (ruta === '/api/depositos') sql = 'SELECT DISTINCT deposito AS valor FROM ' + vista + ' WHERE deposito IS NOT NULL ORDER BY 1';
     if (ruta === '/api/origenes') {
       sql = 'SELECT DISTINCT origen AS valor FROM ' + vista + ' WHERE ($1::text IS NULL OR deposito=$1) ORDER BY 1';
