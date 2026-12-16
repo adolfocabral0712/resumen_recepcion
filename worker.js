@@ -25,23 +25,28 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const ruta = url.pathname;
-    if (!['/api/origenes','/api/productos','/api/anios','/api/resumen','/api/informe'].includes(ruta)) return json({error:'Ruta desconocida'},404);
+    if (!['/api/depositos','/api/origenes','/api/productos','/api/anios','/api/resumen','/api/informe'].includes(ruta)) return json({error:'Ruta desconocida'},404);
     if (request.method !== 'GET') return json({error:'Método no permitido'},405);
     const p = url.searchParams;
+    const deposito = p.get('deposito') || null;
     const origen = p.get('origen'), producto = p.get('producto');
     const upm = p.get('periodo') === 'upm' && /upm/i.test(origen || '');
     const fecha = upm ? fechaUPM : p.get('periodo') === 'operativo'
       ? "(CASE WHEN extract(day FROM fecha)>=26 THEN date_trunc('month',fecha)+interval '1 month' ELSE fecha END)" : 'fecha';
     let sql, args = [];
-    if (ruta === '/api/origenes') sql = 'SELECT DISTINCT origen AS valor FROM ' + vista + ' ORDER BY 1';
+    if (ruta === '/api/depositos') sql = 'SELECT DISTINCT deposito AS valor FROM ' + vista + ' WHERE deposito IS NOT NULL ORDER BY 1';
+    if (ruta === '/api/origenes') {
+      sql = 'SELECT DISTINCT origen AS valor FROM ' + vista + ' WHERE ($1::text IS NULL OR deposito=$1) ORDER BY 1';
+      args = [deposito];
+    }
     if (ruta === '/api/productos') {
       sql = 'SELECT DISTINCT producto AS valor FROM ' + vista + ' WHERE origen=$1 ORDER BY 1';
       args = [origen];
     }
     if (ruta === '/api/anios') {
       sql = `SELECT DISTINCT extract(year FROM ${fecha})::int AS valor FROM ${vista}
-             WHERE origen=$1 AND ($2::text IS NULL OR producto=$2) AND ${fecha} IS NOT NULL ORDER BY 1 DESC`;
-      args = [origen,producto];
+             WHERE origen=$1 AND ($2::text IS NULL OR producto=$2) AND ($3::text IS NULL OR deposito=$3) AND ${fecha} IS NOT NULL ORDER BY 1 DESC`;
+      args = [origen,producto,deposito];
     }
     if (ruta === '/api/resumen') {
       const anio = Number(p.get('anio')), mes = Number(p.get('mes'));
@@ -68,7 +73,7 @@ export default {
           (origen ILIKE '%UPM%' OR origen ILIKE '%Montes del Plata%') AS especial,
           coalesce(CASE WHEN ${preferida}>0 THEN ${preferida} END,
                    CASE WHEN ${alternativa}>0 THEN ${alternativa} END) AS dens_disponible
-        FROM ${vista} WHERE origen=$1 AND extract(year FROM ${fecha})=$2
+        FROM ${vista} WHERE origen=$1 AND ($5::text IS NULL OR deposito=$5) AND extract(year FROM ${fecha})=$2
       ), viajes AS (
         SELECT *, CASE WHEN especial THEN coalesce(CASE WHEN volumen>0 THEN volumen END,
                      CASE WHEN neto>0 THEN neto/dens_disponible END) ELSE volumen END AS vol,
@@ -89,7 +94,7 @@ export default {
         SELECT producto, extract(month FROM ${fecha})::int AS mes_base,
           sum(volumen) AS vol_altas, count(*) AS altas
         FROM public.vw_recepcion_altas_mcs
-        WHERE origen=$1 AND extract(year FROM ${fecha})=$2
+        WHERE origen=$1 AND ($5::text IS NULL OR deposito=$5) AND extract(year FROM ${fecha})=$2
         GROUP BY producto, extract(month FROM ${fecha})::int
         HAVING sum(volumen)>0 AND count(volumen)=count(*)
       ), combinado AS (
@@ -114,7 +119,7 @@ export default {
                WHEN sin_volumen=0 AND con_neto=viajes THEN round(neto/nullif(vol,0),3) END AS densidad,
           sin_volumen, altas_usadas, volumen_calculado, densidad_calculada
         FROM resumen ORDER BY mes, producto`;
-      args = [origen,anio,mes,p.get('detalle') === 'mensual'];
+      args = [origen,anio,mes,p.get('detalle') === 'mensual',deposito];
     }
     const db = new Client({connectionString:env.HYPERDRIVE.connectionString});
     try {
