@@ -2,6 +2,25 @@ import { Client } from 'pg';
 
 const vista = 'public.vw_recepcion_web';
 const json = (v, status = 200) => Response.json(v, {status, headers: {'Cache-Control':'no-store'}});
+// Cierres inclusivos informados por UPM, en orden mensual.
+const cierresUPM = [
+  '2023-05-29','2023-06-28','2023-07-27','2023-08-29','2023-09-27','2023-10-27','2023-11-28','2023-12-28',
+  '2024-01-28','2024-02-27','2024-03-25','2024-04-25','2024-05-29','2024-06-26',
+  '2024-07-29','2024-08-28','2024-09-26','2024-10-29','2024-11-27','2024-12-30',
+  '2025-01-29','2025-02-26','2025-03-27','2025-04-25','2025-05-28','2025-06-26',
+  '2025-07-29','2025-08-27','2025-09-26','2025-10-29','2025-11-26','2025-12-29',
+  '2026-01-28','2026-02-25','2026-03-27','2026-04-27','2026-05-27','2026-06-26',
+  '2026-07-29','2026-08-27','2026-09-28','2026-10-28','2026-11-26','2026-12-29'
+];
+const periodosUPM = cierresUPM.map((fin,i) => {
+  const mes = fin.slice(0,7);
+  const inicio = i ? new Date(Date.parse(cierresUPM[i-1]+'T00:00:00Z')+86400000)
+    .toISOString().slice(0,10) : mes+'-01';
+  return {mes,inicio,fin};
+});
+const fechaUPM = '(CASE ' + periodosUPM.map(({mes,inicio,fin}) =>
+  `WHEN fecha BETWEEN DATE '${inicio}' AND DATE '${fin}' THEN DATE '${mes}-01'`
+).join(' ') + ' END)';
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -10,7 +29,8 @@ export default {
     if (request.method !== 'GET') return json({error:'Método no permitido'},405);
     const p = url.searchParams;
     const origen = p.get('origen'), producto = p.get('producto');
-    const fecha = p.get('periodo') === 'operativo'
+    const upm = p.get('periodo') === 'upm' && /upm/i.test(origen || '');
+    const fecha = upm ? fechaUPM : p.get('periodo') === 'operativo'
       ? "(CASE WHEN extract(day FROM fecha)>=26 THEN date_trunc('month',fecha)+interval '1 month' ELSE fecha END)" : 'fecha';
     let sql, args = [];
     if (ruta === '/api/origenes') sql = 'SELECT DISTINCT origen AS valor FROM ' + vista + ' ORDER BY 1';
@@ -20,7 +40,7 @@ export default {
     }
     if (ruta === '/api/anios') {
       sql = `SELECT DISTINCT extract(year FROM ${fecha})::int AS valor FROM ${vista}
-             WHERE origen=$1 AND ($2::text IS NULL OR producto=$2) AND fecha IS NOT NULL ORDER BY 1 DESC`;
+             WHERE origen=$1 AND ($2::text IS NULL OR producto=$2) AND ${fecha} IS NOT NULL ORDER BY 1 DESC`;
       args = [origen,producto];
     }
     if (ruta === '/api/resumen') {
@@ -100,6 +120,19 @@ export default {
     try {
       await db.connect();
       const {rows} = await db.query(sql,args);
+      if (upm && ruta === '/api/informe') {
+        const anio = p.get('anio'), mes = Number(p.get('mes'));
+        const periodos = periodosUPM.filter(v => v.mes.startsWith(anio+'-') &&
+          (!mes || Number(v.mes.slice(-2)) === mes));
+        if (periodos.length) {
+          for (const fila of rows) {
+            const intervalo = fila.mes && periodosUPM.find(v =>
+              v.mes === anio+'-'+String(fila.mes).padStart(2,'0'));
+            fila.desde = intervalo ? intervalo.inicio : periodos[0].inicio;
+            fila.hasta = intervalo ? intervalo.fin : periodos.at(-1).fin;
+          }
+        }
+      }
       return json(ruta==='/api/resumen' ? rows[0] : ruta==='/api/informe' ? rows : rows.map(r=>r.valor));
     } catch(e) {
       console.error('Consulta recepción',ruta,e.code || e.name);
