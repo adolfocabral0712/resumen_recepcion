@@ -1,9 +1,20 @@
 const el=id=>document.getElementById(id);
 const meses=['Todos','Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Setiembre','Octubre','Noviembre','Diciembre'];
 const metricas=[['Viajes','viajes',0],['Muestras','muestras',0],['Neto total','neto',2],['Peso por camión','peso',2],['Volumen total','volumen',2],['MCS promedio por camión','mcs',2],['Densidad promedio','densidad',3]];
-meses.forEach((m,i)=>el('mes').add(new Option(m,i)));
+function elegidos(id){
+  return [...el(id).querySelectorAll('input:checked')].map(input=>Number(input.value)).sort((a,b)=>a-b);
+}
+function casillas(id, valores, seleccion){
+  el(id).replaceChildren(...valores.map(v=>{
+    const label=document.createElement('label'), input=document.createElement('input');
+    input.type='checkbox';input.value=v;input.checked=seleccion.includes(v);
+    label.append(input,id==='mes'?meses[v]:String(v));
+    return label;
+  }));
+}
+casillas('mes',meses.slice(1).map((_,i)=>i+1),[]);
 const nf=[0,1,2,3].map(d=>new Intl.NumberFormat('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d}));
-const campos=['origen','periodo','anio','mes','muestras','densidad','detalle'];
+const campos=['deposito','origen','periodo','anio','mes','muestras','densidad','detalle'];
 let activa, informe;
 function opciones(id,lista){
   const s=el(id), anterior=s.value;
@@ -11,11 +22,12 @@ function opciones(id,lista){
   if(lista.some(v=>String(v)===anterior))s.value=anterior;
 }
 function presentar(filas){
-  const mensual=el('detalle').checked;
+  const seleccionMes=elegidos('mes'), seleccionAnio=elegidos('anio');
+  const mensual=el('detalle').checked || seleccionMes.length>0;
   const upm=el('periodo').value==='upm';
   const fechaLocal=iso=>iso.split('-').reverse().join('/');
-  const cabecera=[...(mensual?['Mes']:[]),'Producto',...metricas.map(m=>m[0])];
-  const datos=filas.map(r=>[...(mensual?[meses[r.mes]]:[]),r.producto,...metricas.map(([,k,d])=>r[k]==null?'—':nf[d].format(Number(r[k])))]);
+  const cabecera=['Año',...(mensual?['Mes']:[]),'Producto',...metricas.map(m=>m[0])];
+  const datos=filas.map(r=>[r.anio,...(mensual?[meses[r.mes]]:[]),r.producto,...metricas.map(([,k,d])=>r[k]==null?'—':nf[d].format(Number(r[k])))]);
   const tabla=document.querySelector('table');
   tabla.tHead.replaceChildren();tabla.tBodies[0].replaceChildren();
   function fila(celdas,header){
@@ -36,11 +48,12 @@ function presentar(filas){
   if(suma('sin_volumen'))notas.push('Volumen insuficiente en '+suma('sin_volumen')+' viajes. Los grupos afectados muestran — en volumen total y MCS por camión.');
   el('nota').textContent=notas.join(' ');
   el('titulo').textContent=el('origen').value;
-  el('corte').textContent=[el('mes').value==='0'?'Año completo':meses[el('mes').value],el('anio').value,el('periodo').selectedOptions[0].text].join(' · ');
-  if(upm && !mensual && filas[0].desde) {
+  el('corte').textContent=[el('deposito').value || 'Todos los depósitos',seleccionAnio.join(', '),
+    seleccionMes.length?seleccionMes.map(m=>meses[m]).join(', '):'Todos los meses',el('periodo').selectedOptions[0].text].join(' · ');
+  if(upm && seleccionAnio.length===1 && (!mensual || seleccionMes.length===1) && filas[0].desde){
     el('corte').textContent+=' · '+fechaLocal(filas[0].desde)+' al '+fechaLocal(filas[0].hasta);
   }
-  if(upm && el('anio').value==='2023' && ['0','5'].includes(el('mes').value)){
+  if(upm && seleccionAnio.includes(2023) && (!seleccionMes.length || seleccionMes.includes(5))){
     notas.push('Cobertura parcial de 2023, desde el 01/05. Falta el cierre de abril.');
     el('nota').textContent=notas.join(' ');
   }
@@ -49,24 +62,45 @@ function presentar(filas){
 async function actualizar(cambio){
   activa?.abort();const control=new AbortController();activa=control;
   el('reporte').hidden=true;el('estado').textContent='Consultando…';
-  async function api(ruta){
-    const params=new URLSearchParams(campos.map(k=>[k,k==='detalle'?(el(k).checked?'mensual':'anual'):el(k).value]));
+  async function api(ruta, extras={}){
+    const params=new URLSearchParams(['deposito','origen','periodo','muestras','densidad'].map(k=>[k,el(k).value]));
+    for(const [k,v] of Object.entries(extras))params.set(k,v);
     const res=await fetch('/api/'+ruta+'?'+params,{signal:control.signal});
     if(!res.ok)throw Error('Error de consulta ('+res.status+').');
     return res.json();
   }
   try{
-    if(cambio==='inicio')opciones('origen',await api('origenes'));
+    if(cambio==='inicio'){
+      opciones('deposito',await api('depositos'));
+      el('deposito').prepend(new Option('Todos los depósitos',''));
+      el('deposito').value='';
+    }
+    if(['inicio','deposito'].includes(cambio))opciones('origen',await api('origenes'));
     const esUPM=/upm/i.test(el('origen').value);
     const selector=el('periodo'), opcion=selector.querySelector('[value="upm"]');
     const cambioDeGrupo=opcion.disabled===esUPM;
     opcion.disabled=!esUPM;opcion.hidden=!esUPM;
-    if(cambio==='inicio' || (cambio==='origen' && cambioDeGrupo)){
+    if(cambio==='inicio' || (['deposito','origen'].includes(cambio) && cambioDeGrupo)){
       selector.value=esUPM?'upm':'operativo';
     }
     el('cobertura').hidden=selector.value!=='upm';
-    if(['inicio','origen','periodo'].includes(cambio))opciones('anio',await api('anios'));
-    const filas=el('anio').value?await api('informe'):[];
+    if(['inicio','deposito','origen','periodo'].includes(cambio)){
+      const disponibles=await api('anios');
+      const previos=elegidos('anio').filter(v=>disponibles.includes(v));
+      casillas('anio',disponibles,previos.length?previos:disponibles.slice(0,1));
+    }
+    const anios=elegidos('anio'), seleccionMes=elegidos('mes');
+    el('anio-texto').textContent=anios.join(', ') || 'Elegir año';
+    el('mes-texto').textContent=seleccionMes.length?seleccionMes.map(v=>meses[v]).join(', '):'Todos los meses';
+    if(!anios.length){el('estado').textContent='Seleccioná al menos un año con viajes.';return;}
+    const detalle=seleccionMes.length || el('detalle').checked?'mensual':'anual';
+    const filas=[];
+    for(const anio of anios){
+      const grupo=await api('informe',{anio,mes:seleccionMes.length===1?seleccionMes[0]:0,detalle});
+      for(const r of grupo){
+        if(!seleccionMes.length || seleccionMes.includes(Number(r.mes)))filas.push({...r,anio});
+      }
+    }
     if(!filas.length){el('estado').textContent='Sin viajes para esta selección.';return;}
     presentar(filas);el('estado').textContent='';
   }catch(e){if(!control.signal.aborted)el('estado').textContent=e.message;}
@@ -74,7 +108,7 @@ async function actualizar(cambio){
 function descargar(){
   const {cabecera,datos,notas}=informe;
   const c=document.createElement('canvas'),g=c.getContext('2d');
-  const anchos=cabecera.map((v,i)=>v==='Producto'?350:v==='Mes'?130:([95,105,150,165,150,240,185][i-(cabecera.length-7)]));
+  const anchos=cabecera.map((v,i)=>v==='Año'?85:v==='Producto'?350:v==='Mes'?130:([95,105,150,165,150,240,185][i-(cabecera.length-7)]));
   c.width=48+anchos.reduce((a,b)=>a+b,0);c.height=175+datos.length*42+notas.length*25;
   g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
   function escribir(s,x,y,fuente,color,ancho){g.font=fuente+'px Arial';g.fillStyle=color;g.fillText(s,x,y,ancho);}
