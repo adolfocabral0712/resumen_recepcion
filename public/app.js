@@ -14,7 +14,7 @@ function casillas(id, valores, seleccion){
 }
 casillas('mes',meses.slice(1).map((_,i)=>i+1),[]);
 const nf=[0,1,2,3].map(d=>new Intl.NumberFormat('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d}));
-const campos=['deposito','origen','periodo','anio','mes','muestras','densidad','detalle'];
+const campos=['deposito','origen','producto','periodo','anio','mes','muestras','densidad','detalle'];
 let activa, informe;
 function opciones(id,lista){
   const s=el(id), anterior=s.value;
@@ -48,7 +48,7 @@ function presentar(filas){
   if(suma('sin_volumen'))notas.push('Volumen insuficiente en '+suma('sin_volumen')+' viajes. Los grupos afectados muestran — en volumen total y MCS por camión.');
   el('nota').textContent=notas.join(' ');
   el('titulo').textContent=el('origen').value;
-  el('corte').textContent=[el('deposito').value || 'Todos los depósitos',seleccionAnio.join(', '),
+  el('corte').textContent=[el('deposito').value || 'Todos los depósitos',...(el('producto').value?[el('producto').value]:[]),seleccionAnio.join(', '),
     seleccionMes.length?seleccionMes.map(m=>meses[m]).join(', '):'Todos los meses',el('periodo').selectedOptions[0].text].join(' · ');
   if(upm && seleccionAnio.length===1 && (!mensual || seleccionMes.length===1) && filas[0].desde){
     el('corte').textContent+=' · '+fechaLocal(filas[0].desde)+' al '+fechaLocal(filas[0].hasta);
@@ -63,7 +63,7 @@ async function actualizar(cambio){
   activa?.abort();const control=new AbortController();activa=control;
   el('reporte').hidden=true;el('estado').textContent='Consultando…';
   async function api(ruta, extras={}){
-    const params=new URLSearchParams(['deposito','origen','periodo','muestras','densidad'].map(k=>[k,el(k).value]));
+    const params=new URLSearchParams(['deposito','origen','producto','periodo','muestras','densidad'].map(k=>[k,el(k).value]));
     for(const [k,v] of Object.entries(extras))params.set(k,v);
     const res=await fetch('/api/'+ruta+'?'+params,{signal:control.signal});
     if(!res.ok)throw Error('Error de consulta ('+res.status+').');
@@ -76,6 +76,12 @@ async function actualizar(cambio){
       el('deposito').value='';
     }
     if(['inicio','deposito'].includes(cambio))opciones('origen',await api('origenes'));
+    if(['inicio','deposito','origen'].includes(cambio)){
+      const productos=await api('productos');
+      const selectorProducto=el('producto'), previo=selectorProducto.value;
+      selectorProducto.replaceChildren(new Option('Todos los productos',''),...productos.map(v=>new Option(v,v)));
+      selectorProducto.value=productos.includes(previo)?previo:'';
+    }
     const esUPM=/upm/i.test(el('origen').value);
     const selector=el('periodo'), opcion=selector.querySelector('[value="upm"]');
     const cambioDeGrupo=opcion.disabled===esUPM;
@@ -84,7 +90,7 @@ async function actualizar(cambio){
       selector.value=esUPM?'upm':'operativo';
     }
     el('cobertura').hidden=selector.value!=='upm';
-    if(['inicio','deposito','origen','periodo'].includes(cambio)){
+    if(['inicio','deposito','origen','producto','periodo'].includes(cambio)){
       const disponibles=await api('anios');
       const previos=elegidos('anio').filter(v=>disponibles.includes(v));
       casillas('anio',disponibles,previos.length?previos:disponibles.slice(0,1));
