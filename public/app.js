@@ -1,50 +1,56 @@
 const el=id=>document.getElementById(id);
 const meses=['Todos','Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Setiembre','Octubre','Noviembre','Diciembre'];
 const metricas=[['Viajes','viajes',0],['Muestras','muestras',0],['Neto total','neto',2],['Peso por camión','peso',2],['Volumen total','volumen',2],['MCS promedio por camión','mcs',2],['Densidad promedio','densidad',3]];
-function elegidos(id){
-  return [...el(id).querySelectorAll('input:checked')].map(input=>Number(input.value)).sort((a,b)=>a-b);
+const pasos=['deposito','anio','mes','producto','origen','periodo'];
+const todos={deposito:'Todos los depósitos',anio:'Todos los años',mes:'Todos los meses',producto:'Todos los productos',origen:'Todos los orígenes'};
+const nombresPeriodo={operativo:'Operativo FRIMOSA',upm:'Cierre UPM',calendario:'Calendario'};
+const seleccion=Object.fromEntries(pasos.map(k=>[k,[]]));
+const nf=[0,1,2,3].map(d=>new Intl.NumberFormat('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d}));
+let depositos=[], catalogo=[], avance=0, automatico=true, activa, informe;
+function etiqueta(k,v){
+  if(k==='periodo')return nombresPeriodo[v];
+  if(!v)return todos[k];
+  return k==='mes'?meses[v]:v;
 }
-function casillas(id, valores, seleccion){
-  el(id).replaceChildren(...valores.map(v=>{
-    const label=document.createElement('label'), input=document.createElement('input');
-    input.type='checkbox';input.value=v;input.checked=seleccion.includes(v);
-    label.append(input,id==='mes'?(v===0?'Todos los meses':meses[v]):String(v));
-    return label;
+function porDefecto(){
+  const activos=seleccion.deposito.length?seleccion.deposito:depositos;
+  const tipos=new Set(activos.map(v=>/upm/i.test(v)?'upm':'operativo'));
+  // Todos los depósitos también incluye entradas sin depósito informado.
+  if(!seleccion.deposito.length)tipos.add('operativo');
+  return [...tipos];
+}
+function dibujar(k,opciones){
+  const valores=seleccion[k],panel=el(k).closest('details');
+  panel.inert=pasos.indexOf(k)>avance;
+  if(panel.inert)panel.open=false;
+  el(k+'-texto').textContent=panel.inert && k!=='periodo'?'Seleccionar':
+    valores.map(v=>etiqueta(k,v)).join(', ') || todos[k] || 'Seleccionar';
+  const lista=k==='periodo'?opciones:['',...opciones];
+  el(k).replaceChildren(...lista.map(v=>{
+    const label=document.createElement('label'),input=document.createElement('input');
+    input.type='checkbox';input.value=v;
+    input.checked=v?valores.includes(v):!valores.length && pasos.indexOf(k)<avance;
+    label.append(input,etiqueta(k,v));return label;
   }));
 }
-
-const nf=[0,1,2,3].map(d=>new Intl.NumberFormat('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d}));
-const campos=['deposito','origen','producto','periodo','anio','mes','muestras','densidad','detalle'];
-let activa, informe;
-const pasos=['deposito','anio','mes','producto','origen','periodo'];
-const nombresPeriodo={operativo:'Operativo FRIMOSA',upm:'Cierre UPM',calendario:'Calendario'};
-const multiple=id=>id==='anio'||id==='mes';
-function habilitar(id,activo){
-  if(multiple(id)){
-    const panel=el(id).closest('details');
-    panel.inert=!activo;
-    if(!activo)panel.open=false;
-  }else el(id).disabled=!activo;
-}
-function limpiar(id){
-  habilitar(id,false);
-  if(multiple(id)){
-    el(id).replaceChildren();
-    el(id+'-texto').textContent='Seleccionar';
-  }else{
-    const inicial=new Option('Seleccionar…','');
-    inicial.disabled=true;
-    el(id).replaceChildren(inicial);
-    el(id).selectedIndex=0;
+function dibujarFiltros(){
+  dibujar('deposito',depositos);
+  let filas=catalogo;
+  for(const k of ['anio','mes','producto','origen']){
+    const opciones=[...new Set([...filas.map(r=>String(r[k])),...seleccion[k]])];
+    opciones.sort(k==='anio'?(a,b)=>b-a:k==='mes'?(a,b)=>a-b:(a,b)=>a.localeCompare(b,'es'));
+    dibujar(k,opciones);
+    if(seleccion[k].length)filas=filas.filter(r=>seleccion[k].includes(String(r[k])));
   }
+  const tipos=porDefecto().includes('upm')?['upm','operativo','calendario']:['operativo','calendario'];
+  dibujar('periodo',tipos);
 }
 function presentar(filas){
-  const seleccionMes=elegidos('mes').filter(Boolean), seleccionAnio=elegidos('anio');
+  const seleccionMes=seleccion.mes;
   const mensual=el('detalle').checked || seleccionMes.length>0;
-  const upm=el('periodo').value==='upm';
-  const fechaLocal=iso=>iso.split('-').reverse().join('/');
-  const cabecera=['Año',...(mensual?['Mes']:[]),'Producto',...metricas.map(m=>m[0])];
-  const datos=filas.map(r=>[r.anio,...(mensual?[meses[r.mes]]:[]),r.producto,...metricas.map(([,k,d])=>r[k]==null?'—':nf[d].format(Number(r[k])))]);
+  const comparar=seleccion.periodo.length>1;
+  const cabecera=[...(comparar?['Período']:[]),'Año',...(mensual?['Mes']:[]),'Producto',...metricas.map(m=>m[0])];
+  const datos=filas.map(r=>[...(comparar?[nombresPeriodo[r.periodo]]:[]),r.anio,...(mensual?[meses[r.mes]]:[]),r.producto,...metricas.map(([,k,d])=>r[k]==null?'—':nf[d].format(Number(r[k])))]);
   const tabla=document.querySelector('table');
   tabla.tHead.replaceChildren();tabla.tBodies[0].replaceChildren();
   function fila(celdas,header){
@@ -57,85 +63,97 @@ function presentar(filas){
     });
   }
   fila(cabecera,true);datos.forEach(d=>fila(d,false));
-  const suma=k=>filas.reduce((a,r)=>a+Number(r[k]||0),0);
   const notas=[];
-  if(suma('altas_usadas'))notas.push('MCS de '+suma('altas_usadas')+' altas por ajuste. En las filas que usan altas, la densidad se calcula como neto total / volumen total.');
-  if(suma('volumen_calculado'))notas.push('Volumen calculado con neto y densidad en '+suma('volumen_calculado')+' viajes.');
-  if(suma('densidad_calculada'))notas.push('Densidad calculada con neto y volumen en '+suma('densidad_calculada')+' viajes.');
-  if(suma('sin_volumen'))notas.push('Volumen insuficiente en '+suma('sin_volumen')+' viajes. Los grupos afectados muestran — en volumen total y MCS por camión.');
-  el('nota').textContent=notas.join(' ');
-  el('titulo').textContent=el('origen').value;
-  el('corte').textContent=[el('deposito').value || 'Todos los depósitos',...(el('producto').value?[el('producto').value]:[]),seleccionAnio.join(', '),
-    seleccionMes.length?seleccionMes.map(m=>meses[m]).join(', '):'Todos los meses',el('periodo').selectedOptions[0].text].join(' · ');
-  if(upm && seleccionAnio.length===1 && (!mensual || seleccionMes.length===1) && filas[0].desde){
-    el('corte').textContent+=' · '+fechaLocal(filas[0].desde)+' al '+fechaLocal(filas[0].hasta);
+  for(const periodo of seleccion.periodo){
+    const grupo=filas.filter(r=>r.periodo===periodo);
+    const prefijo=comparar?nombresPeriodo[periodo]+' · ':'';
+    const suma=k=>grupo.reduce((a,r)=>a+Number(r[k]||0),0);
+    if(suma('altas_usadas'))notas.push(prefijo+'MCS de '+suma('altas_usadas')+' altas por ajuste. En las filas que usan altas, la densidad se calcula como neto total / volumen total.');
+    if(suma('volumen_calculado'))notas.push(prefijo+'Volumen calculado con neto y densidad en '+suma('volumen_calculado')+' viajes.');
+    if(suma('densidad_calculada'))notas.push(prefijo+'Densidad calculada con neto y volumen en '+suma('densidad_calculada')+' viajes.');
+    if(suma('sin_volumen'))notas.push(prefijo+'Volumen insuficiente en '+suma('sin_volumen')+' viajes. Los grupos afectados muestran — en volumen total y MCS por camión.');
   }
-  if(upm && seleccionAnio.includes(2023) && (!seleccionMes.length || seleccionMes.includes(5))){
-    notas.push('Cobertura parcial de 2023, desde el 01/05. Falta el cierre de abril.');
-    el('nota').textContent=notas.join(' ');
+  el('nota').textContent=notas.join(' ');
+  el('titulo').textContent=seleccion.origen.join(', ') || 'Todos los orígenes';
+  el('corte').textContent=['deposito','anio','mes','producto','periodo'].map(k=>el(k+'-texto').textContent==='Seleccionar'?todos[k]:el(k+'-texto').textContent).join(' · ');
+  if(seleccion.periodo.length===1 && seleccion.periodo[0]==='upm' && filas[0].desde && filas.every(r=>r.desde===filas[0].desde && r.hasta===filas[0].hasta)){
+    const local=d=>d.split('-').reverse().join('/');
+    el('corte').textContent+=' · '+local(filas[0].desde)+' al '+local(filas[0].hasta);
   }
   informe={cabecera,datos,notas};el('reporte').hidden=false;
 }
-async function actualizar(cambio){
-  activa?.abort();const control=new AbortController();activa=control;
-  el('reporte').hidden=true;el('estado').textContent='Consultando…';
-  async function api(ruta, extras={}){
-    const params=new URLSearchParams(['deposito','origen','producto','periodo','muestras','densidad'].map(k=>[k,el(k).value]));
-    for(const [k,v] of Object.entries(extras))params.set(k,v);
+let claveCatalogo='';
+async function actualizar(){
+  activa?.abort();
+  const control=new AbortController();activa=control;
+  el('png').disabled=true;
+  el('estado').textContent='Consultando…';
+  async function api(ruta,params){
     const res=await fetch('/api/'+ruta+'?'+params,{signal:control.signal});
     if(!res.ok)throw Error('Error de consulta ('+res.status+').');
     return res.json();
   }
   try{
-    const indice=pasos.indexOf(cambio);
-    if(cambio==='inicio' || indice>=0){
-      el('cobertura').hidden=true;
-      pasos.slice(indice+1).forEach(limpiar);
-      if(multiple(cambio)){
-        const lista=elegidos(cambio);
-        el(cambio+'-texto').textContent=lista.map(v=>cambio==='anio'?v:v?meses[v]:'Todos los meses').join(', ') || 'Seleccionar';
-        if(!lista.length){el('estado').textContent='';return;}
-      }
-      const siguiente=pasos[indice+1];
-      if(siguiente){
-        const params=new URLSearchParams({paso:siguiente,deposito:el('deposito').value,
-          producto:el('producto').value,origen:el('origen').value});
-        elegidos('anio').forEach(v=>params.append('anios',v));
-        elegidos('mes').filter(Boolean).forEach(v=>params.append('meses',v));
-        const res=await fetch(siguiente==='deposito'?'/api/depositos':'/api/filtros?'+params,{signal:control.signal});
-        if(!res.ok)throw Error('Error al cargar el filtro ('+res.status+').');
-        const valores=await res.json();
-        if(control.signal.aborted)return;
-        if(!valores.length){el('estado').textContent='Sin opciones para esta selección.';return;}
-        if(multiple(siguiente))casillas(siguiente,siguiente==='mes'?[0,...valores]:valores,[]);
-        else{
-          if(siguiente==='deposito'||siguiente==='producto')el(siguiente).add(new Option(siguiente==='deposito'?'Todos los depósitos':'Todos los productos',''));
-          for(const v of valores)el(siguiente).add(new Option(siguiente==='periodo'?nombresPeriodo[v]:v,v));
+    if(!depositos.length)depositos=await api('depositos','');
+    if(automatico)seleccion.periodo=porDefecto();
+    dibujarFiltros();
+    if(!avance){el('estado').textContent='Seleccioná un depósito o todos los depósitos.';return;}
+    const base=new URLSearchParams({automatico:automatico?'1':'0'});
+    for(const v of seleccion.deposito)base.append('depositos',v);
+    const periodos=seleccion.periodo;
+    const clave=JSON.stringify([base.toString(),periodos]);
+    async function consultar(ruta){
+      const grupos=await Promise.all(periodos.map(async periodo=>{
+        const params=new URLSearchParams(base);params.set('periodo',periodo);
+        if(ruta==='cuadro'){
+          for(const k of ['anio','mes','producto','origen']){
+            const nombre={anio:'anios',mes:'meses',producto:'productos',origen:'origenes'}[k];
+            for(const v of seleccion[k])params.append(nombre,v);
+          }
+          for(const k of ['densidad','muestras'])params.set(k,el(k).value);
+          params.set('detalle',el('detalle').checked||seleccion.mes.length?'mensual':'anual');
         }
-        habilitar(siguiente,true);
-        el('estado').textContent='';
-        return;
-      }
+        return (await api(ruta,params)).map(r=>({...r,periodo}));
+      }));
+      return grupos.flat();
     }
-    if(!el('periodo').value){el('estado').textContent='';return;}
-    el('cobertura').hidden=el('periodo').value!=='upm';
-    const anios=elegidos('anio'), seleccionMes=elegidos('mes').filter(Boolean);
-    const detalle=seleccionMes.length || el('detalle').checked?'mensual':'anual';
-    const filas=[];
-    for(const anio of anios){
-      const grupo=await api('informe',{anio,mes:seleccionMes.length===1?seleccionMes[0]:0,detalle});
-      for(const r of grupo){
-        if(!seleccionMes.length || seleccionMes.includes(Number(r.mes)))filas.push({...r,anio});
-      }
-    }
-    if(!filas.length){el('estado').textContent='Sin viajes para esta selección.';return;}
-    presentar(filas);el('estado').textContent='';
-  }catch(e){if(!control.signal.aborted)el('estado').textContent=e.message;}
+    await Promise.all([
+      (async()=>{
+        if(clave===claveCatalogo)return;
+        const opciones=await consultar('catalogo');
+        if(control.signal.aborted)return;
+        catalogo=opciones;claveCatalogo=clave;dibujarFiltros();
+      })(),
+      (async()=>{
+        const filas=await consultar('cuadro');
+        if(control.signal.aborted)return;
+        el('cobertura').hidden=!periodos.includes('upm');
+        el('reporte').hidden=!filas.length;
+        if(filas.length){presentar(filas);el('png').disabled=false;}
+        el('estado').textContent=filas.length?'':'Sin viajes para esta selección.';
+      })()
+    ]);
+  }catch(e){
+    if(control.signal.aborted)return;
+    control.abort();el('reporte').hidden=true;el('estado').textContent=e.message;
+  }
+}
+function cambiar(k,input){
+  const i=pasos.indexOf(k);
+  seleccion[k]=input.value?[...el(k).querySelectorAll('input:checked')].map(n=>n.value).filter(Boolean):[];
+  if(k==='periodo'){
+    automatico=!seleccion.periodo.length;
+  }else{
+    for(const posterior of pasos.slice(i+1,-1))seleccion[posterior]=[];
+    avance=Math.min(i+1,pasos.length-1);
+    if(k==='deposito'){automatico=true;catalogo=[];claveCatalogo='';}
+  }
+  actualizar();
 }
 function descargar(){
   const {cabecera,datos,notas}=informe;
   const c=document.createElement('canvas'),g=c.getContext('2d');
-  const anchos=cabecera.map((v,i)=>v==='Año'?85:v==='Producto'?350:v==='Mes'?130:([95,105,150,165,150,240,185][i-(cabecera.length-7)]));
+  const anchos=cabecera.map((v,i)=>v==='Período'?190:v==='Año'?85:v==='Producto'?350:v==='Mes'?130:([95,105,150,165,150,240,185][i-(cabecera.length-7)]));
   c.width=48+anchos.reduce((a,b)=>a+b,0);c.height=175+datos.length*42+notas.length*25;
   g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
   function escribir(s,x,y,fuente,color,ancho){g.font=fuente+'px Arial';g.fillStyle=color;g.fillText(s,x,y,ancho);}
@@ -158,15 +176,7 @@ function descargar(){
     a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
 }
-el('mes').addEventListener('change',({target})=>{
-  if(!target.checked)return;
-  for(const input of el('mes').querySelectorAll('input')){
-    if(input!==target && (target.value==='0' || input.value==='0'))input.checked=false;
-  }
-});
-campos.forEach(k=>el(k).addEventListener('change',()=>{
-  if(!pasos.includes(k) && !el('periodo').value)return;
-  actualizar(k);
-}));
+for(const k of pasos)el(k).addEventListener('change',e=>cambiar(k,e.target));
+for(const k of ['muestras','densidad','detalle'])el(k).addEventListener('change',actualizar);
 el('png').onclick=descargar;
-actualizar('inicio');
+actualizar();
