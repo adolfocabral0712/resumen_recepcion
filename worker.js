@@ -1,6 +1,14 @@
 import { Client } from 'pg';
 
-const vista = 'public.vw_recepcion_web';
+const depositoSQL = "CASE WHEN upper(trim(deposito))='FRIMOSA' THEN 'FRIMOSA' ELSE deposito END";
+const vista = `(SELECT origen, producto, fecha, neto, volumen, muestras, densidad, densidad_promedio,
+    ${depositoSQL} AS deposito FROM public.vw_recepcion_web) AS recepcion`;
+const vistaAltas = `(SELECT origen, producto, fecha, volumen, ${depositoSQL} AS deposito
+    FROM public.vw_recepcion_altas_mcs) AS ajustes`;
+
+function normalizarDeposito(valor) {
+  return valor?.trim().toUpperCase()==='FRIMOSA' ? 'FRIMOSA' : valor;
+}
 const json = (v, status = 200) => Response.json(v, {status, headers: {'Cache-Control':'no-store'}});
 // Cierres inclusivos informados por UPM, en orden mensual.
 const cierresUPM = [
@@ -28,14 +36,14 @@ export default {
     if (!['/api/catalogo','/api/cuadro','/api/filtros','/api/depositos','/api/origenes','/api/productos','/api/anios','/api/resumen','/api/informe'].includes(ruta)) return json({error:'Ruta desconocida'},404);
     if (request.method !== 'GET') return json({error:'Método no permitido'},405);
     const p = url.searchParams;
-    const deposito = p.get('deposito') || null;
+    const deposito = normalizarDeposito(p.get('deposito')) || null;
     const origen = p.get('origen'), producto = p.get('producto') || null;
     const multiple = ruta === '/api/cuadro' || ruta === '/api/catalogo';
     const upm = p.get('periodo') === 'upm' && (multiple || /upm/i.test(origen || ''));
     const fecha = upm ? fechaUPM : p.get('periodo') === 'operativo'
       ? "(CASE WHEN extract(day FROM fecha)>=26 THEN date_trunc('month',fecha)+interval '1 month' ELSE fecha END)" : 'fecha';
     let sql, args = [];
-    const depositos=p.getAll('depositos');
+    const depositos=p.getAll('depositos').map(normalizarDeposito);
     const soloDefecto=p.get('automatico')==='1';
     const esDepositoUPM="coalesce(deposito,'') ILIKE '%UPM%'";
     const condicionDeposito=`(cardinality($1::text[])=0 OR deposito=ANY($1))` +
@@ -139,7 +147,7 @@ export default {
       ), altas AS (
         SELECT deposito, origen, ${anioBase} AS ejercicio, producto, extract(month FROM ${fecha})::int AS mes_base,
           sum(volumen) AS vol_altas, count(*) AS altas
-        FROM public.vw_recepcion_altas_mcs
+        FROM ${vistaAltas}
         WHERE ${alcance}
         GROUP BY deposito, origen, ejercicio, producto, extract(month FROM ${fecha})::int
         HAVING sum(volumen)>0 AND count(volumen)=count(*)
