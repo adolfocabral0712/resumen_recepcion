@@ -156,7 +156,7 @@ export default {
           (e.especial AND e.con_vol_registrado=0 AND a.vol_altas IS NOT NULL) AS usar_altas
         FROM entradas e LEFT JOIN altas a ON e.producto=a.producto AND e.mes_base=a.mes_base AND e.ejercicio=a.ejercicio AND e.origen=a.origen AND e.deposito IS NOT DISTINCT FROM a.deposito
       ), resumen AS (
-        SELECT ejercicio AS anio, producto, CASE WHEN $4::boolean THEN mes_base END AS mes,
+        SELECT ejercicio AS anio, origen, producto, CASE WHEN $4::boolean THEN mes_base END AS mes,
           sum(viajes) AS viajes, sum(muestras) AS muestras, sum(neto) AS neto,
           sum(con_neto) AS con_neto,
           sum(CASE WHEN usar_altas THEN vol_altas ELSE vol_entradas END) AS vol,
@@ -165,14 +165,14 @@ export default {
           sum(CASE WHEN usar_altas THEN 0 ELSE vol_calc END) AS volumen_calculado,
           sum(CASE WHEN usar_altas THEN 0 ELSE dens_calc END) AS densidad_calculada,
           sum(suma_dens)/nullif(sum(con_dens),0) AS dens_entradas
-        FROM combinado GROUP BY ejercicio, producto, CASE WHEN $4::boolean THEN mes_base END
-      ) SELECT anio, producto, mes, viajes, muestras, round(neto,2) AS neto, round(neto/viajes,2) AS peso,
+        FROM combinado GROUP BY ejercicio, origen, producto, CASE WHEN $4::boolean THEN mes_base END
+      ) SELECT anio, origen, producto, mes, viajes, muestras, round(neto,2) AS neto, round(neto/viajes,2) AS peso,
           CASE WHEN sin_volumen=0 THEN round(vol,2) END AS volumen,
           CASE WHEN sin_volumen=0 THEN round(vol/viajes,2) END AS mcs,
           CASE WHEN altas_usadas=0 THEN round(dens_entradas,3)
                WHEN sin_volumen=0 AND con_neto=viajes THEN round(neto/nullif(vol,0),3) END AS densidad,
           sin_volumen, altas_usadas, volumen_calculado, densidad_calculada
-        FROM resumen ORDER BY anio, mes, producto`;
+        FROM resumen ORDER BY anio, mes, origen, producto`;
       args = multiple ? [depositos,p.getAll('anios'),p.getAll('meses'),p.get('detalle')==='mensual',p.getAll('productos'),p.getAll('origenes')] : [origen,anio,mes,p.get('detalle') === 'mensual',deposito,producto];
     }
     const db = new Client({connectionString:env.HYPERDRIVE.connectionString});
