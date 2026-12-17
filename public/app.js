@@ -48,16 +48,41 @@ function dibujarFiltros(){
   const tipos=porDefecto().includes('upm')?['upm','operativo','calendario']:['operativo','calendario'];
   dibujar('periodo',tipos);
 }
+function calcularTotal(filas){
+  function sumar(campo){
+    let total=0;
+    for(const fila of filas){
+      if(fila[campo]==null)return null;
+      total+=Number(fila[campo]);
+    }
+    return total;
+  }
+  const viajes=sumar('viajes'), muestras=sumar('muestras');
+  const neto=sumar('neto'), volumen=sumar('volumen');
+  const dividir=(cantidad,base)=>cantidad!=null && base>0?cantidad/base:null;
+  return {viajes,muestras,neto,volumen,peso:dividir(neto,viajes),
+    mcs:dividir(volumen,viajes),densidad:dividir(neto,volumen)};
+}
 function presentar(filas){
   const seleccionMes=seleccion.mes;
   const mensual=el('detalle').checked || seleccionMes.length>0;
   const comparar=seleccion.periodo.length>1;
   const cabecera=[...(comparar?['Período']:[]),'Año',...(mensual?['Mes']:[]),'Origen','Producto',...metricas.map(m=>m[0])];
   const datos=filas.map(r=>[...(comparar?[nombresPeriodo[r.periodo]]:[]),r.anio,...(mensual?[meses[r.mes]]:[]),r.origen,r.producto,...metricas.map(([,k,d])=>r[k]==null?'—':nf[d].format(Number(r[k])))]);
+  const total=calcularTotal(filas);
+  const filaTotal=Array(cabecera.length-metricas.length).fill('');
+  filaTotal[0]='TOTAL';
+  for(const [,campo,decimales] of metricas){
+    filaTotal.push(total[campo]==null?'—':nf[decimales].format(total[campo]));
+  }
   const tabla=document.querySelector('table');
+  const pie=tabla.createTFoot();
+  pie.replaceChildren();
+  pie.style.fontWeight='700';
+  pie.style.backgroundColor='#fff1e2';
   tabla.tHead.replaceChildren();tabla.tBodies[0].replaceChildren();
-  function fila(celdas,header){
-    const tr=(header?tabla.tHead:tabla.tBodies[0]).insertRow();
+  function fila(celdas,header,seccion=header?tabla.tHead:tabla.tBodies[0]){
+    const tr=seccion.insertRow();
     celdas.forEach((v,i)=>{
       const td=document.createElement(header?'th':'td');
       if(i<cabecera.length-7) td.className='left'+(cabecera[i]==='Producto'?' product':'');
@@ -66,6 +91,7 @@ function presentar(filas){
     });
   }
   fila(cabecera,true);datos.forEach(d=>fila(d,false));
+  fila(filaTotal,false,pie);
   const notas=[];
   for(const periodo of seleccion.periodo){
     const grupo=filas.filter(r=>r.periodo===periodo);
@@ -83,7 +109,7 @@ function presentar(filas){
     const local=d=>d.split('-').reverse().join('/');
     el('corte').textContent+=' · '+local(filas[0].desde)+' al '+local(filas[0].hasta);
   }
-  informe={cabecera,datos,notas};el('reporte').hidden=false;
+  informe={cabecera,datos:[...datos,filaTotal],notas};el('reporte').hidden=false;
 }
 let claveCatalogo='';
 async function actualizar(){
@@ -172,10 +198,10 @@ function descargar(){
   escribir(el('corte').textContent,28,32,'bold 17','#ffb86b',c.width-60);
   escribir(el('titulo').textContent,28,79,'bold 35','white',c.width-60);
   [cabecera,...datos].forEach((r,i)=>{
-    const y=104+42*i;g.fillStyle=i===0?'#efede9':i%2?'white':'#faf9f7';g.fillRect(0,y,c.width,42);
+    const y=104+42*i;g.fillStyle=i===datos.length?'#fff1e2':i===0?'#efede9':i%2?'white':'#faf9f7';g.fillRect(0,y,c.width,42);
     let x=24;r.forEach((valor,j)=>{
       const izq=j<cabecera.length-7;g.textAlign=izq?'left':'right';
-      escribir(valor,izq?x+6:x+anchos[j]-7,y+28,i===0?'bold 15':'18',['Peso por camión','MCS promedio por camión'].includes(cabecera[j])?'#a34712':'#242321',anchos[j]-15);
+      escribir(valor,izq?x+6:x+anchos[j]-7,y+28,i===0?'bold 15':i===datos.length?'bold 18':'18',['Peso por camión','MCS promedio por camión'].includes(cabecera[j])?'#a34712':'#242321',anchos[j]-15);
       x+=anchos[j];
     });g.textAlign='left';
   });
