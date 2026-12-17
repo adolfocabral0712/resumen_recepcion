@@ -6,7 +6,7 @@ const todos={deposito:'Todos los depósitos',anio:'Todos los años',mes:'Todos l
 const nombresPeriodo={operativo:'Operativo FRIMOSA',upm:'Cierre UPM',calendario:'Calendario'};
 const seleccion=Object.fromEntries(pasos.map(k=>[k,[]]));
 const nf=[0,1,2,3].map(d=>new Intl.NumberFormat('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d}));
-let depositos=[], catalogo=[], avance=0, automatico=true, activa, informe;
+let depositos=[], catalogo=[], catalogoListo=false, automatico=true, activa, informe;
 function etiqueta(k,v){
   if(k==='periodo')return nombresPeriodo[v];
   if(!v)return todos[k];
@@ -21,15 +21,17 @@ function porDefecto(){
 }
 function dibujar(k,opciones){
   const valores=seleccion[k],panel=el(k).closest('details');
-  panel.inert=pasos.indexOf(k)>avance;
+  const dependeDelCatalogo=k!=='deposito' && k!=='periodo';
+  const esperando=dependeDelCatalogo && !catalogoListo;
+  panel.inert=esperando || !opciones.length;
   if(panel.inert)panel.open=false;
-  el(k+'-texto').textContent=panel.inert && k!=='periodo'?'Seleccionar':
+  el(k+'-texto').textContent=esperando?'Cargando opciones…':!opciones.length?'Sin opciones':
     valores.map(v=>etiqueta(k,v)).join(', ') || todos[k] || 'Seleccionar';
-  const lista=k==='periodo'?opciones:['',...opciones];
+  const lista=panel.inert?[]:k==='periodo'?opciones:['',...opciones];
   el(k).replaceChildren(...lista.map(v=>{
     const label=document.createElement('label'),input=document.createElement('input');
     input.type='checkbox';input.value=v;
-    input.checked=v?valores.includes(v):!valores.length && pasos.indexOf(k)<avance;
+    input.checked=v?valores.includes(v):!valores.length;
     label.append(input,etiqueta(k,v));return label;
   }));
 }
@@ -37,7 +39,8 @@ function dibujarFiltros(){
   dibujar('deposito',depositos);
   let filas=catalogo;
   for(const k of ['anio','mes','producto','origen']){
-    const opciones=[...new Set([...filas.map(r=>String(r[k])),...seleccion[k]])];
+    const opciones=[...new Set(filas.map(r=>String(r[k])))];
+    if(catalogoListo)seleccion[k]=seleccion[k].filter(v=>opciones.includes(v));
     opciones.sort(k==='anio'?(a,b)=>b-a:k==='mes'?(a,b)=>a-b:(a,b)=>a.localeCompare(b,'es'));
     dibujar(k,opciones);
     if(seleccion[k].length)filas=filas.filter(r=>seleccion[k].includes(String(r[k])));
@@ -49,8 +52,8 @@ function presentar(filas){
   const seleccionMes=seleccion.mes;
   const mensual=el('detalle').checked || seleccionMes.length>0;
   const comparar=seleccion.periodo.length>1;
-  const cabecera=[...(comparar?['Período']:[]),'Año',...(mensual?['Mes']:[]),'Producto',...metricas.map(m=>m[0])];
-  const datos=filas.map(r=>[...(comparar?[nombresPeriodo[r.periodo]]:[]),r.anio,...(mensual?[meses[r.mes]]:[]),r.producto,...metricas.map(([,k,d])=>r[k]==null?'—':nf[d].format(Number(r[k])))]);
+  const cabecera=[...(comparar?['Período']:[]),'Año',...(mensual?['Mes']:[]),'Origen','Producto',...metricas.map(m=>m[0])];
+  const datos=filas.map(r=>[...(comparar?[nombresPeriodo[r.periodo]]:[]),r.anio,...(mensual?[meses[r.mes]]:[]),r.origen,r.producto,...metricas.map(([,k,d])=>r[k]==null?'—':nf[d].format(Number(r[k])))]);
   const tabla=document.querySelector('table');
   tabla.tHead.replaceChildren();tabla.tBodies[0].replaceChildren();
   function fila(celdas,header){
@@ -87,6 +90,7 @@ async function actualizar(){
   activa?.abort();
   const control=new AbortController();activa=control;
   el('png').disabled=true;
+  el('reporte').hidden=true;
   el('estado').textContent='Consultando…';
   async function api(ruta,params){
     const res=await fetch('/api/'+ruta+'?'+params,{signal:control.signal});
@@ -96,8 +100,7 @@ async function actualizar(){
   try{
     if(!depositos.length)depositos=await api('depositos','');
     if(automatico)seleccion.periodo=porDefecto();
-    dibujarFiltros();
-    if(!avance){el('estado').textContent='Seleccioná un depósito o todos los depósitos.';return;}
+
     const base=new URLSearchParams({automatico:automatico?'1':'0'});
     for(const v of seleccion.deposito)base.append('depositos',v);
     const periodos=seleccion.periodo;
@@ -117,25 +120,34 @@ async function actualizar(){
       }));
       return grupos.flat();
     }
-    await Promise.all([
-      (async()=>{
-        if(clave===claveCatalogo)return;
-        const opciones=await consultar('catalogo');
-        if(control.signal.aborted)return;
-        catalogo=opciones;claveCatalogo=clave;dibujarFiltros();
-      })(),
-      (async()=>{
-        const filas=await consultar('cuadro');
-        if(control.signal.aborted)return;
-        el('cobertura').hidden=!periodos.includes('upm');
-        el('reporte').hidden=!filas.length;
-        if(filas.length){presentar(filas);el('png').disabled=false;}
-        el('estado').textContent=filas.length?'':'Sin viajes para esta selección.';
-      })()
-    ]);
+    if(clave!==claveCatalogo){
+      catalogoListo=false;
+      catalogo=[];
+      dibujarFiltros();
+      el('estado').textContent='Cargando años, meses, productos y orígenes…';
+      const opciones=await consultar('catalogo');
+      if(control.signal.aborted)return;
+      catalogo=opciones;
+      claveCatalogo=clave;
+    }
+    catalogoListo=true;
+    dibujarFiltros();
+    el('estado').textContent='Consultando resultados…';
+    const filas=await consultar('cuadro');
+    if(control.signal.aborted)return;
+    el('cobertura').hidden=!periodos.includes('upm');
+    el('reporte').hidden=!filas.length;
+    if(filas.length){presentar(filas);el('png').disabled=false;}
+    el('estado').textContent=filas.length?'':'Sin viajes para esta selección.';
   }catch(e){
     if(control.signal.aborted)return;
-    control.abort();el('reporte').hidden=true;el('estado').textContent=e.message;
+    control.abort();el('reporte').hidden=true;
+    if(!catalogoListo){
+      for(const k of ['anio','mes','producto','origen'])el(k+'-texto').textContent='Carga pendiente';
+    }
+    const reintentar=document.createElement('button');
+    reintentar.type='button';reintentar.textContent='Reintentar';reintentar.onclick=actualizar;
+    el('estado').replaceChildren((catalogoListo?'No se pudo cargar el informe. ':'No se pudieron cargar las opciones. ')+e.message+' ',reintentar);
   }
 }
 function cambiar(k,input){
@@ -145,15 +157,14 @@ function cambiar(k,input){
     automatico=!seleccion.periodo.length;
   }else{
     for(const posterior of pasos.slice(i+1,-1))seleccion[posterior]=[];
-    avance=Math.min(i+1,pasos.length-1);
-    if(k==='deposito'){automatico=true;catalogo=[];claveCatalogo='';}
+    if(k==='deposito')automatico=true;
   }
   actualizar();
 }
 function descargar(){
   const {cabecera,datos,notas}=informe;
   const c=document.createElement('canvas'),g=c.getContext('2d');
-  const anchos=cabecera.map((v,i)=>v==='Período'?190:v==='Año'?85:v==='Producto'?350:v==='Mes'?130:([95,105,150,165,150,240,185][i-(cabecera.length-7)]));
+  const anchos=cabecera.map((v,i)=>v==='Período'?190:v==='Año'?85:(v==='Origen'||v==='Producto')?350:v==='Mes'?130:([95,105,150,165,150,240,185][i-(cabecera.length-7)]));
   c.width=48+anchos.reduce((a,b)=>a+b,0);c.height=175+datos.length*42+notas.length*25;
   g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
   function escribir(s,x,y,fuente,color,ancho){g.font=fuente+'px Arial';g.fillStyle=color;g.fillText(s,x,y,ancho);}
